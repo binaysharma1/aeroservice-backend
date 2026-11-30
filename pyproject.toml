@@ -9,10 +9,20 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "fastapi[standard]>=0.165.0",
+    "pre-commit>=4.7.0",
 ]
 
-[project.scripts]
-backend = "backend:main"
+[tool.uv.build-backend]
+module-name = [
+    "crud",
+    "external_services",
+    "internal",
+    "models",
+    "routers",
+    "schemas",
+    "utils",
+]
+module-root = ""
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]

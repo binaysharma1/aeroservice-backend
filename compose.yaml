@@ -1,0 +1,34 @@
+#compose.yaml helps to run multiple containers like our main app,datbases,caches in a single docker ship.
+
+services:
+  fastapi-app:
+    build: .
+    container_name: aero-service-app
+    ports:
+      - "8000:80"
+    depends_on:
+      - db
+      # - redis
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the environment}
+
+  db:
+    image: postgres:latest
+    container_name: postgres-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in the environment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in the environment}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+
+volumes:
+  postgres_data:
+
+  # redis:
+  #   image: redis:latest
+  #   ports:
+  #     - "6379:6379"
