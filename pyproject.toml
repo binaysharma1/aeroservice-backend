@@ -1,10 +1,10 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "Add your description here"
+description = "An airplane service  Backend"
 readme = "README.md"
 authors = [
-    { name = "binaysharma1" }
+    { name = "binaysharma" }
 ]
 requires-python = ">=3.12"
 dependencies = [

@@ -33,3 +33,17 @@ def test_register_rejects_duplicate_email(client):
 
     assert first_response.status_code == 201
     assert second_response.status_code == 409
+
+
+def test_login_successful(client):
+    register_payload = {
+        "email": "test@example.com",
+        "password": "correct-horse-battery",
+    }
+    client.post("/users/register", json=register_payload)
+
+    login_payload = {"email": "test@example.com", "password": "correct-horse-battery"}
+    response = client.post("/users/login", json=login_payload)
+
+    assert response.status_code == 200
+    assert response.json()["email"] == "test@example.com"

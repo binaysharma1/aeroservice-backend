@@ -7,6 +7,7 @@ from dependencies import get_session
 from models.users import User
 from schemas.users import UserCreate, UserRead
 from utils.email import send_email_async
+from utils.security import verify_password
 
 router = APIRouter(
     prefix="/users",
@@ -48,3 +49,27 @@ def register_user(
     )
 
     return created_user
+
+
+# Endpoint to login user
+
+
+@router.post("/login", response_model=UserRead)
+def login_user(
+    user: UserCreate,
+    session: Session = Depends(get_session),
+) -> User:
+    existing_user = get_user_by_email(session, str(user.email))
+    if not existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Creditials mistake",
+        )
+
+    if not verify_password(user.password, existing_user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect password",
+        )
+
+    return existing_user
