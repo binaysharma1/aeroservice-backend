@@ -6,16 +6,29 @@ from fastapi.testclient import TestClient
 
 def pytest_configure() -> None:
     os.environ["DATABASE_URL"] = "sqlite://"
+    os.environ["OTP_PEPPER"] = "pytest-only-otp-pepper"
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch):
+def client(monkeypatch: pytest.MonkeyPatch, sent_messages: list):
     monkeypatch.delenv("SMTP_HOST", raising=False)
     monkeypatch.delenv("SMTP_FROM", raising=False)
+    monkeypatch.setenv("MAIL_USERNAME", "pytest")
+    monkeypatch.setenv("MAIL_PASSWORD", "pytest-password")
+    monkeypatch.setenv("MAIL_FROM", "noreply@example.com")
 
+    from fastapi_mail import FastMail
+    from sqlmodel import SQLModel
+
+    import routers.users as users_router
     from database import engine
     from main import app
-    from sqlmodel import SQLModel
+
+    async def capture_message(self, message):
+        sent_messages.append(message)
+
+    monkeypatch.setattr(FastMail, "send_message", capture_message)
+    monkeypatch.setattr(users_router, "generate_otp_code", lambda: "012345")
 
     SQLModel.metadata.drop_all(engine)
 
@@ -23,3 +36,8 @@ def client(monkeypatch: pytest.MonkeyPatch):
         yield test_client
 
     SQLModel.metadata.drop_all(engine)
+
+
+@pytest.fixture
+def sent_messages() -> list:
+    return []

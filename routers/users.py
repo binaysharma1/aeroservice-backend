@@ -1,75 +1,234 @@
+from typing import Annotated
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session
 
-from crud.users import create_user, get_user_by_email
-from dependencies import get_session
-from models.users import User
-from schemas.users import UserCreate, UserRead
-from utils.email import send_email_async
-from utils.security import verify_password
-
-router = APIRouter(
-    prefix="/users",
-    tags=["users"],
-    responses={404: {"description": "Not found"}},
+from crud.otp_store import (
+    delete_otp_record,
+    get_otp_record,
+    record_failed_otp_attempt,
+    upsert_otp_record,
 )
+from crud.users import get_user_by_email, update_user_password
+from dependencies import get_session
+from models.otp import EmailOTP
+from models.users import User
+from schemas.users import (
+    ForgotPasswordRequest,
+    MessageResponse,
+    OTPVerifyInput,
+    RegisterOTPResponse,
+    ResetPasswordRequest,
+    UserCreate,
+    UserLogin,
+    UserRead,
+)
+from utils.email import send_login_alert, send_otp_email
+from utils.otp import (
+    MAX_OTP_ATTEMPTS,
+    generate_otp_code,
+    is_otp_expired,
+    verify_otp_code,
+)
+from utils.security import hash_password, verify_password
+
+router = APIRouter(prefix="/users", tags=["users"])
 
 
-@router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-def register_user(
-    user: UserCreate,
+def _normalized_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def _get_verified_otp(
+    session: Session,
+    email: str,
+    otp_code: str,
+    purpose: str,
+    invalid_detail: str = "Invalid or expired OTP",
+    expired_detail: str = "Invalid or expired OTP",
+    locked_detail: str = "Too many invalid OTP attempts",
+) -> EmailOTP:
+    otp_record = get_otp_record(session, email, purpose)
+    if otp_record is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=invalid_detail,
+        )
+
+    if is_otp_expired(otp_record.expires_at):
+        delete_otp_record(session, otp_record)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=expired_detail,
+        )
+
+    if otp_record.attempts >= MAX_OTP_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=locked_detail,
+        )
+
+    if not verify_otp_code(otp_code, email, otp_record.code_hash):
+        record_failed_otp_attempt(session, otp_record)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=invalid_detail,
+        )
+
+    return otp_record
+
+
+@router.post(
+    "/register/request-otp",
+    response_model=RegisterOTPResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def request_registration_otp(
+    payload: UserCreate,
     background_tasks: BackgroundTasks,
-    session: Session = Depends(get_session),
-) -> User:
-    existing_user = get_user_by_email(session, str(user.email))
-    if existing_user:
+    session: Annotated[Session, Depends(get_session)],
+) -> RegisterOTPResponse:
+    email = _normalized_email(str(payload.email))
+    if get_user_by_email(session, email):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Email already registered",
         )
 
-    try:
-        created_user = create_user(
-            session=session,
-            email=str(user.email),
-            password=user.password,
+    otp_code = generate_otp_code()
+    pending_password_hash = hash_password(payload.password)
+    upsert_otp_record(
+        session,
+        email,
+        otp_code,
+        purpose="register",
+        pending_password_hash=pending_password_hash,
+    )
+    background_tasks.add_task(
+        send_otp_email,
+        email=email,
+        code=otp_code,
+        purpose="register",
+    )
+    return RegisterOTPResponse(
+        message="A registration verification code has been sent.",
+        email=email,
+    )
+
+
+@router.post(
+    "/register/verify-otp",
+    response_model=UserRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def verify_register_otp(
+    payload: OTPVerifyInput,
+    session: Annotated[Session, Depends(get_session)],
+) -> User:
+    email = _normalized_email(str(payload.email))
+    otp_record = _get_verified_otp(session, email, payload.otp_code, "register")
+
+    if otp_record.pending_password_hash is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Pending registration data missing",
         )
+
+    user = User(email=email, hashed_password=otp_record.pending_password_hash)
+    session.add(user)
+    session.delete(otp_record)
+    try:
+        session.commit()
     except IntegrityError as error:
+        session.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Email already registered",
         ) from error
 
-    background_tasks.add_task(
-        send_email_async,
-        subject="Welcome",
-        recipient=user.email,
-        body="Your account has been successfully registered.",
-    )
-
-    return created_user
-
-
-# Endpoint to login user
+    session.refresh(user)
+    return user
 
 
 @router.post("/login", response_model=UserRead)
-def login_user(
-    user: UserCreate,
-    session: Session = Depends(get_session),
+def login(
+    payload: UserLogin,
+    background_tasks: BackgroundTasks,
+    session: Annotated[Session, Depends(get_session)],
 ) -> User:
-    existing_user = get_user_by_email(session, str(user.email))
-    if not existing_user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Creditials mistake",
-        )
-
-    if not verify_password(user.password, existing_user.hashed_password):
+    email = _normalized_email(str(payload.email))
+    user = get_user_by_email(session, email)
+    if user is None or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect password",
+            detail="Invalid email or password",
         )
 
-    return existing_user
+    background_tasks.add_task(
+        send_login_alert,
+        email=user.email,
+        username=user.email,
+    )
+    return user
+
+
+@router.post("/forgot-password", response_model=MessageResponse)
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    session: Annotated[Session, Depends(get_session)],
+) -> MessageResponse:
+    email = _normalized_email(str(payload.email))
+    if get_user_by_email(session, email):
+        otp_code = generate_otp_code()
+        upsert_otp_record(
+            session,
+            email,
+            otp_code,
+            purpose="reset",
+            pending_password_hash=None,
+        )
+        background_tasks.add_task(
+            send_otp_email,
+            email=payload.email,
+            code=otp_code,
+            purpose="reset",
+        )
+
+    return MessageResponse(
+        message="If that email is registered, a password reset code has been sent."
+    )
+
+
+@router.post("/reset-password", response_model=MessageResponse)
+def reset_password(
+    payload: ResetPasswordRequest,
+    session: Annotated[Session, Depends(get_session)],
+) -> MessageResponse:
+    email = _normalized_email(str(payload.email))
+    otp_record = _get_verified_otp(
+        session,
+        email,
+        payload.otp_code,
+        "reset",
+        invalid_detail="Invalid or expired OTP code",
+        expired_detail="OTP code has expired",
+        locked_detail="Too many failed OTP attempts",
+    )
+    user = get_user_by_email(session, email)
+    if user is None:
+        delete_otp_record(session, otp_record)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired OTP code",
+        )
+
+    update_user_password(session, user, payload.new_password, commit=False)
+    delete_otp_record(session, otp_record, commit=False)
+    try:
+        session.commit()
+    except SQLAlchemyError:
+        session.rollback()
+        raise
+    return MessageResponse(message="Password has been reset successfully.")

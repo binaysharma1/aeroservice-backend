@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
+from models.otp import EmailOTP  # noqa: F401
 from models.users import User
 
 load_dotenv()

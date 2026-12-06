@@ -1,34 +1,67 @@
-import asyncio
-import logging
 import os
-import smtplib
-from email.message import EmailMessage
+from datetime import UTC, datetime
+from html import escape
 
-logger = logging.getLogger(__name__)
+from dotenv import load_dotenv
+from fastapi_mail import ConnectionConfig, FastMail, MessageSchema, MessageType
+from pydantic import EmailStr, SecretStr
+
+load_dotenv()
 
 
-async def send_email_async(subject: str, recipient: str, body: str) -> None:
-    """Send an email using SMTP settings supplied through environment variables."""
-    host = os.environ.get("SMTP_HOST")
-    sender = os.environ.get("SMTP_FROM")
-    if not host or not sender:
-        logger.warning("SMTP is not configured; skipping email to %s", recipient)
-        return
+def _required_setting(name: str) -> str:
+    value = os.getenv(name)
+    if not value:
+        raise RuntimeError(f"Email setting {name} is required to send email")
+    return value
 
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = sender
-    message["To"] = recipient
-    message.set_content(body)
 
-    def send() -> None:
-        port = int(os.environ.get("SMTP_PORT", "587"))
-        username = os.environ.get("SMTP_USERNAME")
-        password = os.environ.get("SMTP_PASSWORD")
-        with smtplib.SMTP(host, port) as server:
-            server.starttls()
-            if username and password:
-                server.login(username, password)
-            server.send_message(message)
+def _mail_config() -> ConnectionConfig:
+    return ConnectionConfig(
+        MAIL_USERNAME=_required_setting("MAIL_USERNAME"),
+        MAIL_PASSWORD=SecretStr(_required_setting("MAIL_PASSWORD")),
+        MAIL_FROM=_required_setting("MAIL_FROM"),
+        MAIL_PORT=587,
+        MAIL_SERVER="smtp.gmail.com",
+        MAIL_STARTTLS=True,
+        MAIL_SSL_TLS=False,
+        USE_CREDENTIALS=True,
+    )
 
-    await asyncio.to_thread(send)
+
+async def send_email_async(subject: str, recipient: EmailStr, body: str) -> None:
+    message = MessageSchema(
+        subject=subject,
+        recipients=[recipient],
+        body=body,
+        subtype=MessageType.html,
+    )
+    await FastMail(_mail_config()).send_message(message)
+
+
+async def send_otp_email(email: EmailStr, code: str, purpose: str) -> None:
+    if purpose == "register":
+        subject = "Verify your Flight Service account"
+    elif purpose == "reset":
+        subject = "Password Reset Code"
+    else:
+        raise ValueError("OTP purpose must be 'register' or 'reset'")
+
+    body = f"""
+    <h3>{subject}</h3>
+    <p>Your verification code is: <b>{escape(code)}</b></p>
+    <p>This code expires in 10 minutes. Do not share it with anyone.</p>
+    """
+    await send_email_async(subject, email, body)
+
+
+async def send_login_alert(email: EmailStr, username: str) -> None:
+    login_time = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    body = f"""
+    <p>Dear {escape(username)},</p>
+    <p>Welcome back. This confirms your login to our Flight Service platform
+    on <b>{login_time}</b>.</p>
+    <p>If this was not you, please reset your password immediately.</p>
+    <p>Regards,<br>Flight Service Team</p>
+    """
+    await send_email_async("Login Notification - Flight Service", email, body)

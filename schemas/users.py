@@ -14,3 +14,30 @@ class UserRead(BaseModel):
     id: uuid.UUID
     email: EmailStr
     is_active: bool
+
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class RegisterOTPResponse(BaseModel):
+    message: str
+    email: EmailStr
+
+
+class OTPVerifyInput(BaseModel):
+    email: EmailStr
+    otp_code: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(OTPVerifyInput):
+    new_password: str = Field(min_length=8)
+
+
+class MessageResponse(BaseModel):
+    message: str
