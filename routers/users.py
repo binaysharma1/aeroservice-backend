@@ -127,6 +127,12 @@ def verify_register_otp(
     session: Annotated[Session, Depends(get_session)],
 ) -> User:
     email = _normalized_email(str(payload.email))
+    if get_user_by_email(session, email):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email already registered",
+        )
+
     otp_record = _get_verified_otp(session, email, payload.otp_code, "register")
 
     if otp_record.pending_password_hash is None:
@@ -191,7 +197,7 @@ def forgot_password(
         )
         background_tasks.add_task(
             send_otp_email,
-            email=payload.email,
+            email=email,
             code=otp_code,
             purpose="reset",
         )

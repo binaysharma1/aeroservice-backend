@@ -19,7 +19,7 @@ def register_user(client, email: str = "new-user@example.com") -> dict:
     assert request_response.status_code == 202
     verify_response = client.post(
         "/users/register/verify-otp",
-        json={"email": email, "otp_code": OTP_CODE},
+        json={"email": email.upper(), "otp_code": OTP_CODE},
     )
     assert verify_response.status_code == 201
     return verify_response.json()
@@ -38,6 +38,7 @@ def test_registration_request_and_verification_create_user_and_consume_otp(
     assert response.json()["email"] == email.lower()
     assert len(sent_messages) == 1
     assert OTP_CODE in sent_messages[0].body
+    assert sent_messages[0].recipients[0].email == email.lower()
 
     with Session(engine) as session:
         assert session.exec(select(User)).first() is None
@@ -70,6 +71,23 @@ def test_duplicate_registration_request_returns_conflict(client):
     )
 
     assert response.status_code == 409
+
+
+def test_duplicate_registration_verification_returns_conflict_before_otp_lookup(
+    client,
+):
+    register_user(client, "duplicate-verify@example.com")
+
+    response = client.post(
+        "/users/register/verify-otp",
+        json={
+            "email": "DUPLICATE-VERIFY@example.com",
+            "otp_code": OTP_CODE,
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Email already registered"
 
 
 def test_invalid_otp_counts_attempts_and_locks_out_after_five(client):
@@ -126,13 +144,14 @@ def test_login_uses_generic_errors_and_queues_login_alert(client, sent_messages)
 
     response = client.post(
         "/users/login",
-        json={"email": "login@example.com", "password": PASSWORD},
+        json={"email": "LOGIN@EXAMPLE.COM", "password": PASSWORD},
     )
 
     assert response.status_code == 200
     assert response.json()["email"] == "login@example.com"
     assert len(sent_messages) == 1
     assert sent_messages[0].subject == "Login Notification - Flight Service"
+    assert sent_messages[0].recipients[0].email == "login@example.com"
     assert "UTC" in sent_messages[0].body
 
     invalid_responses = [
@@ -164,7 +183,7 @@ def test_forgot_password_and_reset_update_password_hash(client, sent_messages):
 
     forgot_response = client.post(
         "/users/forgot-password",
-        json={"email": "reset@example.com"},
+        json={"email": "RESET@EXAMPLE.COM"},
     )
 
     assert forgot_response.status_code == 200
@@ -174,6 +193,7 @@ def test_forgot_password_and_reset_update_password_hash(client, sent_messages):
     )
     assert len(sent_messages) == 1
     assert sent_messages[0].subject == "Password Reset Code"
+    assert sent_messages[0].recipients[0].email == "reset@example.com"
     with Session(engine) as session:
         reset_record = session.exec(select(EmailOTP)).one()
         assert reset_record.purpose == "reset"
@@ -182,7 +202,7 @@ def test_forgot_password_and_reset_update_password_hash(client, sent_messages):
     reset_response = client.post(
         "/users/reset-password",
         json={
-            "email": "reset@example.com",
+            "email": "RESET@EXAMPLE.COM",
             "otp_code": OTP_CODE,
             "new_password": "new-correct-password",
         },

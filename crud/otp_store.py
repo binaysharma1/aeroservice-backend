@@ -27,7 +27,7 @@ def upsert_otp_record(
     pending_password_hash: str | None = None,
     ttl_minutes: int = 10,
 ) -> EmailOTP:
-    """Create or replace an OTP record with a fresh hash, expiry, and attempt count."""
+    # Create or replace an OTP record with a fresh hash, expiry, and attempt count.
     normalized_email = email.strip().lower()
     if purpose not in {"register", "reset"}:
         raise ValueError("OTP purpose must be 'register' or 'reset'")
