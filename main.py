@@ -1,8 +1,9 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 
-from database import create_db_and_tables
+from database import check_database_connection, create_db_and_tables
 from routers.users import router as users_router
 
 
@@ -23,4 +24,12 @@ def read_root() -> dict[str, str]:
 
 @app.get("/health")
 def health_check() -> dict[str, str]:
-    return {"status": "healthy"}
+    try:
+        check_database_connection()
+    except SQLAlchemyError as error:
+        raise HTTPException(
+            status_code=503,
+            detail={"status": "unhealthy", "database": "unreachable"},
+        ) from error
+
+    return {"status": "healthy", "database": "reachable"}

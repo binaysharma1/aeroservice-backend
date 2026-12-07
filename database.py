@@ -1,6 +1,7 @@
 import os
 
 from dotenv import load_dotenv
+from sqlalchemy import text
 from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
@@ -28,3 +29,8 @@ engine = create_engine(
 
 def create_db_and_tables() -> None:
     User.__table__.metadata.create_all(engine)
+
+
+def check_database_connection() -> None:
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
