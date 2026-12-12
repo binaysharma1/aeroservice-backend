@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session
 
@@ -11,7 +12,7 @@ from crud.otp_store import (
     upsert_otp_record,
 )
 from crud.users import get_user_by_email, update_user_password
-from dependencies import get_session
+from dependencies import get_current_user, get_session
 from models.otp import EmailOTP
 from models.users import User
 from schemas.users import (
@@ -20,6 +21,7 @@ from schemas.users import (
     OTPVerifyInput,
     RegisterOTPResponse,
     ResetPasswordRequest,
+    TokenResponse,
     UserCreate,
     UserLogin,
     UserRead,
@@ -31,7 +33,7 @@ from utils.otp import (
     is_otp_expired,
     verify_otp_code,
 )
-from utils.security import hash_password, verify_password
+from utils.security import hash_password, verify_password, create_access_token
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -238,3 +240,31 @@ def reset_password(
         session.rollback()
         raise
     return MessageResponse(message="Password has been reset successfully.")
+
+
+@router.post("/token", response_model=TokenResponse)
+def login_for_access_token(
+    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
+    session: Annotated[Session, Depends(get_session)],
+) -> TokenResponse:
+    email = _normalized_email(form_data.username)
+    user = get_user_by_email(session, email)
+    if (
+        user is None
+        or not user.is_active
+        or not verify_password(form_data.password, user.hashed_password)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+
+    access_token = create_access_token(data={"sub": user.email})
+    return TokenResponse(access_token=access_token)
+
+
+@router.get("/me", response_model=UserRead)
+def read_current_user(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    return current_user

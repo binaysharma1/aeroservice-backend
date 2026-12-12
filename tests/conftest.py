@@ -7,6 +7,10 @@ from fastapi.testclient import TestClient
 def pytest_configure() -> None:
     os.environ["DATABASE_URL"] = "sqlite://"
     os.environ["OTP_PEPPER"] = "pytest-only-otp-pepper"
+    os.environ.setdefault(
+        "SECRET_KEY", "pytest-only-secret-key-that-is-at-least-32-bytes"
+    )
+    os.environ.setdefault("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 
 
 @pytest.fixture

@@ -1,5 +1,7 @@
+import os
 from datetime import UTC, datetime, timedelta
 
+import jwt
 from sqlmodel import Session, select
 
 from database import engine
@@ -168,6 +170,66 @@ def test_login_uses_generic_errors_and_queues_login_alert(client, sent_messages)
     assert invalid_responses[0].json() == invalid_responses[1].json()
     assert invalid_responses[0].json()["detail"] == "Invalid email or password"
     assert len(sent_messages) == 1
+
+
+def test_token_login_and_current_user_require_a_valid_access_token(client):
+    register_user(client, "token-user@example.com")
+
+    token_response = client.post(
+        "/users/token",
+        data={"username": "TOKEN-USER@example.com", "password": PASSWORD},
+    )
+
+    assert token_response.status_code == 200
+    token_data = token_response.json()
+    assert token_data["token_type"] == "bearer"
+    assert token_data["access_token"]
+
+    current_user_response = client.get(
+        "/users/me",
+        headers={"Authorization": f"Bearer {token_data['access_token']}"},
+    )
+    assert current_user_response.status_code == 200
+    assert current_user_response.json()["email"] == "token-user@example.com"
+    assert "hashed_password" not in current_user_response.json()
+
+    invalid_token = token_data["access_token"][:-1] + (
+        "A" if token_data["access_token"][-1] != "A" else "B"
+    )
+    invalid_token_response = client.get(
+        "/users/me",
+        headers={"Authorization": f"Bearer {invalid_token}"},
+    )
+    assert invalid_token_response.status_code == 401
+
+    missing_token_response = client.get("/users/me")
+    assert missing_token_response.status_code == 401
+    assert missing_token_response.headers["www-authenticate"] == "Bearer"
+
+    token_without_expiration = jwt.encode(
+        {"sub": "token-user@example.com"},
+        os.environ["SECRET_KEY"],
+        algorithm="HS256",
+    )
+    missing_expiration_response = client.get(
+        "/users/me",
+        headers={"Authorization": f"Bearer {token_without_expiration}"},
+    )
+    assert missing_expiration_response.status_code == 401
+
+    expired_token = jwt.encode(
+        {
+            "sub": "token-user@example.com",
+            "exp": datetime.now(UTC) - timedelta(seconds=1),
+        },
+        os.environ["SECRET_KEY"],
+        algorithm="HS256",
+    )
+    expired_token_response = client.get(
+        "/users/me",
+        headers={"Authorization": f"Bearer {expired_token}"},
+    )
+    assert expired_token_response.status_code == 401
 
 
 def test_forgot_password_and_reset_update_password_hash(client, sent_messages):

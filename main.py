@@ -33,3 +33,11 @@ def health_check() -> dict[str, str]:
         ) from error
 
     return {"status": "healthy", "database": "reachable"}
+
+
+@app.on_event("startup")
+def startup_event() -> None:
+    try:
+        check_database_connection()
+    except SQLAlchemyError as error:
+        raise RuntimeError("Database connection failed during startup") from error
